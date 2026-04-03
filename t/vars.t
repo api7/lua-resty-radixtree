@@ -566,3 +566,38 @@ metadata /aa
 metadata /aa
 nil
 nil
+
+
+
+=== TEST 20: match max vars condition
+--- config
+    location /t {
+        content_by_lua_block {
+            local radix = require("resty.radixtree")
+            local rx = radix.new({
+                {
+                    paths = {"/aa"},
+                    metadata = "metadata /aa",
+                    vars = {
+                        {"arg_k", "==", "v"},
+                    },
+                },
+                {
+                    paths = {"/aa"},
+                    metadata = "metadata /aa2",
+                    vars = {
+                        {"arg_k", "==", "v"},
+                        {"arg_k2", "==", "v2"},
+                    },
+                },
+            })
+
+            ngx.say(rx:match("/aa", {vars = ngx.var}))
+        }
+    }
+--- request
+GET /t?k=v&k2=v2
+--- no_error_log
+[error]
+--- response_body
+metadata /aa2

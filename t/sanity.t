@@ -382,7 +382,45 @@ nil
 
 
 
-=== TEST 11: Iterator
+=== TEST 11: method: QUERY
+--- config
+    location /t {
+        content_by_lua_block {
+            local radix = require("resty.radixtree")
+            local rx = radix.new({
+                {
+                    paths = {"/aa"},
+                    methods = {"QUERY"},
+                    metadata = "metadata /aa",
+                },
+                {
+                    paths = {"/aa*"},
+                    methods = {"PUT"},
+                    metadata = "metadata /aa*",
+                }
+            })
+
+            ngx.say(rx:match("/aa", {method = "QUERY"}))
+            ngx.say(rx:match("/aa/bb", {method = "QUERY"}))
+
+
+            ngx.say(rx:match("/aa", {method = "GET"}))
+            ngx.say(rx:match("/aa/bb", {method = "GET"}))
+        }
+    }
+--- request
+GET /t
+--- no_error_log
+[error]
+--- response_body
+metadata /aa
+nil
+nil
+nil
+
+
+
+=== TEST 12: Iterator
 --- config
     location /t {
         content_by_lua_block {

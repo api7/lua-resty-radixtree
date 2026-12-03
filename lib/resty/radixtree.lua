@@ -28,6 +28,7 @@ local ngx         = ngx
 local table       = table
 local clear_tab   = base.clear_tab
 local new_tab     = base.new_tab
+local tablepool   = require("tablepool")
 local move_tab    = table.move
 local tonumber    = tonumber
 local ipairs      = ipairs
@@ -789,10 +790,7 @@ local function match_route_opts(route, opts, args)
         local fn = route.filter_fun
         local ok
         if args then
-            -- now we can safely clear the self.args
-            local args_len = args[0]
-            args[0] = nil
-            ok = fn(opts.vars or ngx_var, opts, unpack(args, 1, args_len))
+            ok = fn(opts.vars or ngx_var, opts, unpack(args, 1, args[0]))
         else
             ok = fn(opts.vars or ngx_var, opts)
         end
@@ -850,22 +848,33 @@ local function match_route(self, path, opts, args)
         return nil, "failed to match"
     end
 
+    -- the iterator is shared by the router, so finish the walk
+    -- before matching routes, which may yield
+    local idxs = tablepool.fetch("radixtree_match_idxs", 8, 0)
+    local n = 0
     while true do
         local idx = radix.radix_tree_up(it, path, #path)
         if idx <= 0 then
             break
         end
 
-        routes = self.match_data[idx]
+        n = n + 1
+        idxs[n] = idx
+    end
+
+    local route
+    for i = 1, n do
+        routes = self.match_data[idxs[i]]
         if routes then
-            local route = _match_from_routes(routes, path, opts, args)
+            route = _match_from_routes(routes, path, opts, args)
             if route then
-                return route
+                break
             end
         end
     end
 
-    return nil
+    tablepool.release("radixtree_match_idxs", idxs)
+    return route
 end
 
 
@@ -982,18 +991,8 @@ function _M.dispatch(self, path, opts, ...)
     local args
     local len = select('#', ...)
     if len > 0 then
-        if not self.args then
-            self.args = {...}
-        else
-            clear_tab(self.args)
-            for i = 1, len do
-                self.args[i] = select(i, ...)
-            end
-        end
-
-        -- To keep the self.args in safe,
-        -- we can't yield until filter_fun is called
-        args = self.args
+        -- per call, since matching may yield
+        args = {...}
         args[0] = len
     end
 

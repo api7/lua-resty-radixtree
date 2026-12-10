@@ -21,6 +21,7 @@
 local ipmatcher   = require("resty.ipmatcher")
 local base        = require("resty.core.base")
 local clone_tab   = require("table.clone")
+local isempty     = require("table.isempty")
 local lrucache    = require("resty.lrucache")
 local expr        = require("resty.expr.v1")
 local bit         = require("bit")
@@ -313,6 +314,11 @@ local function remove_route(self, opts)
             return false
         end
 
+        if #route_arr == 1 then
+            self.hash_path[path] = nil
+            return true
+        end
+
         table.remove(route_arr, idx)
 
         return true
@@ -414,6 +420,30 @@ local function parse_remote_addr(route_remote_addrs)
 end
 
 
+local function define_path_op(path, route_opts, global_opts)
+    local pos = not global_opts.no_param_match and str_find(path, ':', 1, true)
+    if pos then
+        path = path:sub(1, pos - 1)
+        route_opts.path_op = "<="
+        route_opts.path = path
+        route_opts.param = true
+
+    else
+        pos = str_find(path, '*', 1, true)
+        if pos then
+            if pos ~= #path then
+                route_opts.param = true
+            end
+            path = path:sub(1, pos - 1)
+            route_opts.path_op = "<="
+        else
+            route_opts.path_op = "="
+        end
+        route_opts.path = path
+    end
+end
+
+
 local function common_route_data(path, route, route_opts, global_opts)
     local method  = route.methods
     local bit_methods
@@ -470,27 +500,7 @@ local function common_route_data(path, route, route_opts, global_opts)
     route_opts.path_org = path
     route_opts.param = false
 
-    local pos = not global_opts.no_param_match and str_find(path, ':', 1, true)
-    if pos then
-        path = path:sub(1, pos - 1)
-        route_opts.path_op = "<="
-        route_opts.path = path
-        route_opts.param = true
-
-    else
-        pos = str_find(path, '*', 1, true)
-        if pos then
-            if pos ~= #path then
-                route_opts.param = true
-            end
-            path = path:sub(1, pos - 1)
-            route_opts.path_op = "<="
-        else
-            route_opts.path_op = "="
-        end
-        route_opts.path = path
-    end
-
+    define_path_op(path, route_opts, global_opts)
     log_info("path: ", route_opts.path, " operator: ", route_opts.path_op)
 
     route_opts.metadata = route.metadata
@@ -498,6 +508,7 @@ local function common_route_data(path, route, route_opts, global_opts)
     route_opts.method   = bit_methods
     route_opts.filter_fun   = route.filter_fun
     route_opts.priority = route.priority or 0
+    route_opts.sub_router = route.sub_router
 
     local err
     local remote_addrs = route.remote_addrs
@@ -1011,6 +1022,59 @@ function _M.dispatch(self, path, opts, ...)
 
     handler(...)
     return true
+end
+
+
+function _M.get_sub_router(self, id, path, global_opts)
+    local route_opts = {}
+
+    define_path_op(path, route_opts, global_opts)
+    path = route_opts.path
+
+    if not self.disable_path_cache_opt and route_opts.path_op == '=' then
+        local route_arr = self.hash_path[path]
+        if route_arr == nil or type(route_arr) ~= "table" then
+            log_info("no route arr exists in hash_path.", path)
+            return nil
+        end
+
+        for i, route in ipairs(route_arr) do
+            if route.id == id then
+                return route_arr[i].sub_router
+            end
+        end
+
+        log_info("cannot find route in hash_path.", path, id)
+        return nil
+    end
+
+    local data_idx = radix.radix_tree_find(self.tree, path, #path)
+    if data_idx == nil then
+        log_info("cannot find the index in radixtree" .. path)
+        return nil
+    end
+
+    local idx = tonumber(ffi_cast('intptr_t', data_idx))
+    local routes = self.match_data[idx]
+
+    for i, route in ipairs(routes) do
+        if route.id == id then
+            return routes[i].sub_router
+        end
+    end
+
+    log_info("cannot find route in match_data.", path, id)
+
+    return nil
+end
+
+
+function _M.isempty(self)
+    if not isempty(self.hash_path) then
+        return false
+    end
+
+    return isempty(self.match_data)
 end
 
 

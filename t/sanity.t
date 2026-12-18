@@ -417,3 +417,41 @@ GET /t
 [error]
 --- response_body
 metadata /*
+
+
+
+=== TEST 12: method: QUERY
+--- config
+    location /t {
+        content_by_lua_block {
+            local radix = require("resty.radixtree")
+            local rx = radix.new({
+                {
+                    paths = {"/aa"},
+                    methods = {"QUERY"},
+                    metadata = "metadata /aa",
+                },
+                {
+                    paths = {"/bb"},
+                    methods = {"GET", "QUERY"},
+                    metadata = "metadata /bb",
+                }
+            })
+
+            ngx.say(rx:match("/aa", {method = "QUERY"}))
+            ngx.say(rx:match("/aa", {method = "GET"}))
+            ngx.say(rx:match("/aa", {method = "POST"}))
+            ngx.say(rx:match("/bb", {method = "QUERY"}))
+            ngx.say(rx:match("/bb", {method = "GET"}))
+        }
+    }
+--- request
+GET /t
+--- no_error_log
+[error]
+--- response_body
+metadata /aa
+nil
+nil
+metadata /bb
+metadata /bb
